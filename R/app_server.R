@@ -12129,7 +12129,7 @@ app_server <- function(
         
         selectizeInput(
           inputId = paste0(
-            "treemap_chart_filter_",
+            "map_chart_filter_",
             filter_definition$input_id
           ),
           label =
@@ -12138,12 +12138,24 @@ app_server <- function(
             filter_definition$choices,
           selected =
             existing_filter_values,
-          multiple = TRUE,
+          multiple = !identical(
+            selected_area,
+            calculation_data$pivot_label
+          ),
           options = list(
             plugins = list(
               "remove_button"
             ),
-            placeholder = "No filter"
+            placeholder = if (
+              identical(
+                selected_area,
+                calculation_data$pivot_label
+              )
+            ) {
+              "Select one value"
+            } else {
+              "No filter"
+            }
           ),
           width = "100%"
         )
@@ -14435,11 +14447,17 @@ app_server <- function(
     
     #
     # Only show geography types supported by loadShapes()
-    # which are actually present in this matrix.
+    # which are present as either a row variable or
+    # the pivoted variable.
     #
     available_areas <- intersect(
       map_area_types,
-      row_variable_names
+      unique(
+        c(
+          row_variable_names,
+          calculation_data$pivot_label
+        )
+      )
     )
     
     existing_area <- if (
@@ -14617,21 +14635,33 @@ app_server <- function(
       
       tags$hr(),
       
-      h4("Value"),
-      
-      selectInput(
-        inputId =
-          "map_chart_value",
-        label =
-          calculation_data$pivot_label,
-        choices = c(
-          "Select a value" = "",
-          calculation_data$pivot_columns
-        ),
-        selected =
-          existing_value,
-        width = "100%"
-      ),
+      if (
+        nzchar(selected_area) &&
+        !identical(
+          selected_area,
+          calculation_data$pivot_label
+        )
+      ) {
+        
+        tagList(
+          
+          h4("Value"),
+          
+          selectInput(
+            inputId =
+              "map_chart_value",
+            label =
+              calculation_data$pivot_label,
+            choices = c(
+              "Select a value" = "",
+              calculation_data$pivot_columns
+            ),
+            selected =
+              existing_value,
+            width = "100%"
+          )
+        )
+      },
       
       tags$hr(),
       
@@ -14658,7 +14688,20 @@ app_server <- function(
       
       tags$p(
         class = "help-block",
-        "Leave a filter blank to include all values."
+        if (
+          identical(
+            selected_area,
+            calculation_data$pivot_label
+          )
+        ) {
+          paste(
+            "Select one value for each filter",
+            "to identify the row containing",
+            "the geographic values."
+          )
+        } else {
+          "Leave a filter blank to include all values."
+        }
       ),
       
       if (length(filter_inputs) > 0) {
@@ -14706,19 +14749,40 @@ app_server <- function(
         return()
       }
       
-      value <-
-        input$map_chart_value
-      
-      if (
-        is.null(value) ||
-        !nzchar(value)
-      ) {
-        showNotification(
-          "Choose the value used to shade the map.",
-          type = "error"
+      #
+      # Determine whether geography is stored as a
+      # row variable or as pivoted columns.
+      #
+      area_source <- if (
+        identical(
+          area,
+          calculation_data$pivot_label
         )
+      ) {
+        "pivot"
+      } else {
+        "row"
+      }
+      
+      if (identical(area_source, "pivot")) {
         
-        return()
+        value <- "Value"
+        
+      } else {
+        
+        value <- input$map_chart_value
+        
+        if (
+          is.null(value) ||
+          !nzchar(value)
+        ) {
+          showNotification(
+            "Choose the value used to shade the map.",
+            type = "error"
+          )
+          
+          return()
+        }
       }
       
       unit <- input$map_unit
@@ -14748,6 +14812,32 @@ app_server <- function(
         
         selected_values <-
           input[[input_id]]
+        
+        #
+        # Pivoted geography requires a single value
+        # from each row variable.
+        #
+        if (
+          identical(area_source, "pivot") &&
+          (
+            is.null(selected_values) ||
+            length(selected_values) != 1 ||
+            anyNA(selected_values) ||
+            !nzchar(selected_values)
+          )
+        ) {
+          
+          showNotification(
+            paste0(
+              "Choose exactly one value for ",
+              filter_definition$label,
+              " when geography is pivoted."
+            ),
+            type = "error"
+          )
+          
+          return()
+        }
         
         if (
           !is.null(selected_values) &&

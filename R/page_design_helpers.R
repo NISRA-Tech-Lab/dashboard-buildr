@@ -9108,48 +9108,100 @@ build_page_map_chart_js <- function(
   }
   
   #
-  # Exclude the Northern Ireland summary row.
+  # Determine whether geography is pivoted.
   #
-  filter_conditions <- c(
-    filter_conditions,
-    paste0(
-      'row[',
-      javascript_string(settings$area),
-      '] != "Northern Ireland"'
-    )
+  pivoted_area <- identical(
+    settings$area,
+    settings$pivot_label
   )
   
-  data_block <- if (
-    length(filter_conditions) > 0
-  ) {
+  #
+  # Exclude the Northern Ireland summary row
+  # for ordinary row-based geography.
+  #
+  if (!pivoted_area) {
     
-    c(
+    filter_conditions <- c(
+      filter_conditions,
       paste0(
-        "    const ",
-        map_data_variable,
-        " = ",
-        data_variable
-      ),
+        'row[',
+        javascript_string(settings$area),
+        '] != "Northern Ireland"'
+      )
+    )
+  }
+  
+  #
+  # Start building the map data.
+  #
+  data_block <- paste0(
+    "    const ",
+    map_data_variable,
+    " = ",
+    data_variable
+  )
+  
+  if (length(filter_conditions) > 0) {
+    
+    data_block <- c(
+      data_block,
       paste0(
         "        .filter(row => ",
         paste(
           filter_conditions,
           collapse = " &&\n                       "
         ),
-        ");"
+        ")"
       )
     )
+  }
+  
+  #
+  # Convert pivoted geography columns into
+  # individual geographic rows.
+  #
+  if (pivoted_area) {
     
-  } else {
-    
-    paste0(
-      "    const ",
-      map_data_variable,
-      " = ",
-      data_variable,
-      ";"
+    data_block <- c(
+      data_block,
+      "        .flatMap(row =>",
+      paste0(
+        "            Object.values(",
+        matrix,
+        "_meta.variables"
+      ),
+      paste0(
+        "                .find(v => v.name == ",
+        javascript_string(settings$area),
+        ").values)"
+      ),
+      paste0(
+        '            .filter(area => area != "Northern Ireland"',
+        ' && Object.prototype.hasOwnProperty.call(row, area))'
+      ),
+      "            .map(area => ({",
+      paste0(
+        "                ",
+        javascript_string(settings$area),
+        ": area,"
+      ),
+      paste0(
+        "                ",
+        javascript_string(settings$value),
+        ": row[area]"
+      ),
+      "            }))",
+      "        )"
     )
   }
+  
+  #
+  # Complete the JavaScript statement.
+  #
+  data_block[length(data_block)] <- paste0(
+    data_block[length(data_block)],
+    ";"
+  )
   
   #
   # plotMap() call.
@@ -9268,10 +9320,25 @@ build_page_map_chart_js <- function(
   }
   
   #
-  # Selected value represents one value of the
-  # pivoted metadata variable.
+  # Include the pivoted metadata variable
+  # in the download query.
   #
-  if (
+  if (pivoted_area) {
+    
+    query_entries <- c(
+      query_entries,
+      paste0(
+        "        ",
+        javascript_string(settings$area),
+        ": [...new Set(",
+        map_data_variable,
+        ".map(row => row[",
+        javascript_string(settings$area),
+        "]))]"
+      )
+    )
+    
+  } else if (
     !is.null(settings$pivot_label) &&
     nzchar(settings$pivot_label)
   ) {
@@ -9280,13 +9347,9 @@ build_page_map_chart_js <- function(
       query_entries,
       paste0(
         "        ",
-        javascript_string(
-          settings$pivot_label
-        ),
+        javascript_string(settings$pivot_label),
         ": ",
-        javascript_string(
-          settings$value
-        )
+        javascript_string(settings$value)
       )
     )
   }
